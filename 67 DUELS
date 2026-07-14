@@ -1,0 +1,1711 @@
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local Camera = Workspace.CurrentCamera
+local Drawing = Drawing
+
+local isMobile = UserInputService.TouchEnabled
+local perfectShootEnabled = false
+local espEnabled = false
+local hitboxEnabled = false
+local hitboxSize = 5
+local localTeamCache = nil
+
+local bodyParts = {"Head", "Head", "Head", "Head", "Head", "Head", "Head", "Head"}
+
+getgenv().SilentAim = {
+    Enabled = false,
+    FOV = 360,
+    Prediction = 100,
+    Part = "Head"
+}
+
+local fovCircle = Drawing.new("Circle")
+fovCircle.Thickness = 0
+fovCircle.Color = Color3.fromRGB(0, 0, 0)
+fovCircle.Filled = false
+fovCircle.Visible = false
+fovCircle.Radius = 360
+fovCircle.Transparency = 1
+
+local highlightObjects = {}
+local affectedPlayers = {}
+local originalHitboxSizes = {}
+
+local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local loadingScreen = Instance.new("ScreenGui")
+loadingScreen.Name = "LoadingScreen"
+loadingScreen.ResetOnSpawn = false
+loadingScreen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+loadingScreen.IgnoreGuiInset = true
+loadingScreen.DisplayOrder = 999
+loadingScreen.Parent = playerGui
+
+local loadingBg = Instance.new("Frame")
+loadingBg.Name = "LoadingBg"
+loadingBg.Size = UDim2.new(1, 0, 1, 0)
+loadingBg.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+loadingBg.BorderSizePixel = 0
+loadingBg.ZIndex = 1
+loadingBg.Parent = loadingScreen
+
+local blockInteraction = Instance.new("TextButton")
+blockInteraction.Name = "BlockInteraction"
+blockInteraction.Size = UDim2.new(1, 0, 1, 0)
+blockInteraction.BackgroundTransparency = 1
+blockInteraction.Text = ""
+blockInteraction.ZIndex = 100
+blockInteraction.AutoButtonColor = false
+blockInteraction.Modal = true
+blockInteraction.Active = true
+blockInteraction.Selectable = false
+blockInteraction.Parent = loadingScreen
+
+local loadingBgGradient = Instance.new("UIGradient")
+loadingBgGradient.Color = ColorSequence.new{
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(5, 2, 20)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(15, 5, 35)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(5, 2, 20))
+}
+loadingBgGradient.Rotation = 45
+loadingBgGradient.Parent = loadingBg
+
+local gridContainer = Instance.new("Frame")
+gridContainer.Size = UDim2.new(1, 0, 1, 0)
+gridContainer.BackgroundTransparency = 1
+gridContainer.ZIndex = 2
+gridContainer.Parent = loadingScreen
+
+for x = 0, 1, 0.04 do
+    local line = Instance.new("Frame")
+    line.Size = UDim2.new(0, 1, 1, 0)
+    line.Position = UDim2.new(x, 0, 0, 0)
+    line.BackgroundColor3 = Color3.fromRGB(100, 50, 200)
+    line.BackgroundTransparency = 0.92
+    line.BorderSizePixel = 0
+    line.ZIndex = 2
+    line.Parent = gridContainer
+end
+
+for y = 0, 1, 0.04 do
+    local line = Instance.new("Frame")
+    line.Size = UDim2.new(1, 0, 0, 1)
+    line.Position = UDim2.new(0, 0, y, 0)
+    line.BackgroundColor3 = Color3.fromRGB(100, 50, 200)
+    line.BackgroundTransparency = 0.92
+    line.BorderSizePixel = 0
+    line.ZIndex = 2
+    line.Parent = gridContainer
+end
+
+local particlesHolder = Instance.new("Frame")
+particlesHolder.Size = UDim2.new(1, 0, 1, 0)
+particlesHolder.BackgroundTransparency = 1
+particlesHolder.ZIndex = 3
+particlesHolder.Parent = loadingScreen
+
+local loadingParticles = {}
+for i = 1, 60 do
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.new(0, math.random(2, 6), 0, math.random(2, 6))
+    dot.Position = UDim2.new(math.random(), 0, math.random(), 0)
+    dot.BackgroundColor3 = Color3.fromRGB(180, 100, 255)
+    dot.BorderSizePixel = 0
+    dot.BackgroundTransparency = 0.6
+    dot.ZIndex = 3
+    dot.Parent = particlesHolder
+    local dotCorner = Instance.new("UICorner")
+    dotCorner.CornerRadius = UDim.new(1, 0)
+    dotCorner.Parent = dot
+    
+    local glow = Instance.new("ImageLabel")
+    glow.Size = UDim2.new(3, 0, 3, 0)
+    glow.Position = UDim2.new(-1, 0, -1, 0)
+    glow.BackgroundTransparency = 1
+    glow.Image = "rbxassetid://13135718668"
+    glow.ImageColor3 = Color3.fromRGB(200, 100, 255)
+    glow.ImageTransparency = 0.7
+    glow.ZIndex = 3
+    glow.Parent = dot
+    
+    table.insert(loadingParticles, {
+        obj = dot,
+        glow = glow,
+        speedX = (math.random() - 0.5) * 0.015,
+        speedY = (math.random() - 0.5) * 0.015,
+        baseTransparency = 0.4 + math.random() * 0.4,
+        glowSpeed = 0.5 + math.random() * 1.5
+    })
+end
+
+local hexagonsContainer = Instance.new("Frame")
+hexagonsContainer.Size = UDim2.new(1, 0, 1, 0)
+hexagonsContainer.BackgroundTransparency = 1
+hexagonsContainer.ZIndex = 2
+hexagonsContainer.Parent = loadingScreen
+
+local hexagons = {}
+for i = 1, 8 do
+    local hex = Instance.new("ImageLabel")
+    hex.Size = UDim2.new(0, 80 + math.random() * 120, 0, 70 + math.random() * 100)
+    hex.Position = UDim2.new(math.random(), -40, math.random(), -35)
+    hex.BackgroundTransparency = 1
+    hex.Image = "rbxassetid://13135718668"
+    hex.ImageColor3 = Color3.fromRGB(120, 60, 200)
+    hex.ImageTransparency = 0.85
+    hex.ZIndex = 2
+    hex.Parent = hexagonsContainer
+    table.insert(hexagons, {
+        obj = hex,
+        rotSpeed = (math.random() - 0.5) * 2,
+        floatSpeed = 0.5 + math.random(),
+        floatAmp = 10 + math.random() * 30,
+        baseY = hex.Position.Y.Scale
+    })
+end
+
+local centerGlowContainer = Instance.new("Frame")
+centerGlowContainer.Size = UDim2.new(0, 400, 0, 400)
+centerGlowContainer.Position = UDim2.new(0.5, -200, 0.5, -200)
+centerGlowContainer.BackgroundTransparency = 1
+centerGlowContainer.ZIndex = 3
+centerGlowContainer.Parent = loadingScreen
+
+local centerGlow = Instance.new("ImageLabel")
+centerGlow.Size = UDim2.new(1, 0, 1, 0)
+centerGlow.BackgroundTransparency = 1
+centerGlow.Image = "rbxassetid://13135718668"
+centerGlow.ImageColor3 = Color3.fromRGB(150, 50, 255)
+centerGlow.ImageTransparency = 0.8
+centerGlow.ZIndex = 3
+centerGlow.Parent = centerGlowContainer
+
+local centerGlow2 = Instance.new("ImageLabel")
+centerGlow2.Size = UDim2.new(0.6, 0, 0.6, 0)
+centerGlow2.Position = UDim2.new(0.2, 0, 0.2, 0)
+centerGlow2.BackgroundTransparency = 1
+centerGlow2.Image = "rbxassetid://13135718668"
+centerGlow2.ImageColor3 = Color3.fromRGB(200, 100, 255)
+centerGlow2.ImageTransparency = 0.7
+centerGlow2.ZIndex = 3
+centerGlow2.Parent = centerGlowContainer
+
+local loadingLogoContainer = Instance.new("Frame")
+loadingLogoContainer.Size = UDim2.new(0, 120, 0, 120)
+loadingLogoContainer.Position = UDim2.new(0.5, -60, 0.35, -60)
+loadingLogoContainer.BackgroundTransparency = 1
+loadingLogoContainer.ZIndex = 6
+loadingLogoContainer.Parent = loadingScreen
+
+local logoOuterRing = Instance.new("Frame")
+logoOuterRing.Size = UDim2.new(1, 20, 1, 20)
+logoOuterRing.Position = UDim2.new(0, -10, 0, -10)
+logoOuterRing.BackgroundTransparency = 1
+logoOuterRing.ZIndex = 5
+logoOuterRing.Parent = loadingLogoContainer
+
+local logoOuterStroke = Instance.new("UIStroke")
+logoOuterStroke.Color = Color3.fromRGB(200, 100, 255)
+logoOuterStroke.Thickness = 2
+logoOuterStroke.Transparency = 0.5
+logoOuterStroke.Parent = logoOuterRing
+
+local logoOuterCorner = Instance.new("UICorner")
+logoOuterCorner.CornerRadius = UDim.new(1, 0)
+logoOuterCorner.Parent = logoOuterRing
+
+local logoInnerRing = Instance.new("Frame")
+logoInnerRing.Size = UDim2.new(1, 40, 1, 40)
+logoInnerRing.Position = UDim2.new(0, -20, 0, -20)
+logoInnerRing.BackgroundTransparency = 1
+logoInnerRing.ZIndex = 5
+logoInnerRing.Parent = loadingLogoContainer
+
+local logoInnerStroke = Instance.new("UIStroke")
+logoInnerStroke.Color = Color3.fromRGB(150, 70, 255)
+logoInnerStroke.Thickness = 1
+logoInnerStroke.Transparency = 0.6
+logoInnerStroke.Parent = logoInnerRing
+
+local logoInnerCorner = Instance.new("UICorner")
+logoInnerCorner.CornerRadius = UDim.new(1, 0)
+logoInnerCorner.Parent = logoInnerRing
+
+local loadingLogo = Instance.new("ImageLabel")
+loadingLogo.Size = UDim2.new(1, 0, 1, 0)
+loadingLogo.BackgroundTransparency = 1
+loadingLogo.Image = "rbxassetid://78192826150107"
+loadingLogo.ImageColor3 = Color3.fromRGB(200, 100, 255)
+loadingLogo.ZIndex = 6
+loadingLogo.Parent = loadingLogoContainer
+
+local logoCorner = Instance.new("UICorner")
+logoCorner.CornerRadius = UDim.new(1, 0)
+logoCorner.Parent = loadingLogo
+
+local logoGlow = Instance.new("ImageLabel")
+logoGlow.Size = UDim2.new(2.5, 0, 2.5, 0)
+logoGlow.Position = UDim2.new(-0.75, 0, -0.75, 0)
+logoGlow.BackgroundTransparency = 1
+logoGlow.Image = "rbxassetid://13135718668"
+logoGlow.ImageColor3 = Color3.fromRGB(200, 100, 255)
+logoGlow.ImageTransparency = 0.5
+logoGlow.ZIndex = 5
+logoGlow.Parent = loadingLogoContainer
+
+local logoGlow2 = Instance.new("ImageLabel")
+logoGlow2.Size = UDim2.new(3.5, 0, 3.5, 0)
+logoGlow2.Position = UDim2.new(-1.25, 0, -1.25, 0)
+logoGlow2.BackgroundTransparency = 1
+logoGlow2.Image = "rbxassetid://13135718668"
+logoGlow2.ImageColor3 = Color3.fromRGB(150, 50, 255)
+logoGlow2.ImageTransparency = 0.7
+logoGlow2.ZIndex = 4
+logoGlow2.Parent = loadingLogoContainer
+
+local loadingTitle = Instance.new("TextLabel")
+loadingTitle.Size = UDim2.new(0, 400, 0, 45)
+loadingTitle.Position = UDim2.new(0.5, -200, 0.35, 80)
+loadingTitle.BackgroundTransparency = 1
+loadingTitle.Text = ""
+loadingTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+loadingTitle.TextSize = 32
+loadingTitle.Font = Enum.Font.GothamBlack
+loadingTitle.TextStrokeTransparency = 0.3
+loadingTitle.TextStrokeColor3 = Color3.fromRGB(200, 100, 255)
+loadingTitle.ZIndex = 6
+loadingTitle.Parent = loadingScreen
+
+local loadingTitleGlow = Instance.new("TextLabel")
+loadingTitleGlow.Size = UDim2.new(0, 400, 0, 45)
+loadingTitleGlow.Position = UDim2.new(0.5, -200, 0.35, 80)
+loadingTitleGlow.BackgroundTransparency = 1
+loadingTitleGlow.Text = ""
+loadingTitleGlow.TextColor3 = Color3.fromRGB(200, 100, 255)
+loadingTitleGlow.TextSize = 32
+loadingTitleGlow.Font = Enum.Font.GothamBlack
+loadingTitleGlow.TextTransparency = 0.7
+loadingTitleGlow.ZIndex = 5
+loadingTitleGlow.Parent = loadingScreen
+
+local loadingSubtitle = Instance.new("TextLabel")
+loadingSubtitle.Size = UDim2.new(0, 400, 0, 20)
+loadingSubtitle.Position = UDim2.new(0.5, -200, 0.35, 128)
+loadingSubtitle.BackgroundTransparency = 1
+loadingSubtitle.Text = "INICIALIZANDO SISTEMA..."
+loadingSubtitle.TextColor3 = Color3.fromRGB(180, 150, 220)
+loadingSubtitle.TextSize = 13
+loadingSubtitle.Font = Enum.Font.GothamBold
+loadingSubtitle.ZIndex = 6
+loadingSubtitle.Parent = loadingScreen
+
+local loadingBarContainer = Instance.new("Frame")
+loadingBarContainer.Size = UDim2.new(0, 400, 0, 30)
+loadingBarContainer.Position = UDim2.new(0.5, -200, 0.55, 0)
+loadingBarContainer.BackgroundTransparency = 1
+loadingBarContainer.ZIndex = 6
+loadingBarContainer.Parent = loadingScreen
+
+local loadingBarBg = Instance.new("Frame")
+loadingBarBg.Size = UDim2.new(1, 0, 0, 10)
+loadingBarBg.Position = UDim2.new(0, 0, 0.5, -5)
+loadingBarBg.BackgroundColor3 = Color3.fromRGB(20, 15, 40)
+loadingBarBg.BorderSizePixel = 0
+loadingBarBg.ZIndex = 6
+loadingBarBg.Parent = loadingBarContainer
+
+local loadingBarCorner = Instance.new("UICorner")
+loadingBarCorner.CornerRadius = UDim.new(1, 0)
+loadingBarCorner.Parent = loadingBarBg
+
+local loadingBarStroke = Instance.new("UIStroke")
+loadingBarStroke.Color = Color3.fromRGB(180, 80, 255)
+loadingBarStroke.Thickness = 2
+loadingBarStroke.Transparency = 0.4
+loadingBarStroke.Parent = loadingBarBg
+
+local loadingBarFill = Instance.new("Frame")
+loadingBarFill.Size = UDim2.new(0, 0, 1, 0)
+loadingBarFill.BackgroundColor3 = Color3.fromRGB(180, 80, 255)
+loadingBarFill.BorderSizePixel = 0
+loadingBarFill.ZIndex = 7
+loadingBarFill.Parent = loadingBarBg
+
+local loadingBarFillCorner = Instance.new("UICorner")
+loadingBarFillCorner.CornerRadius = UDim.new(1, 0)
+loadingBarFillCorner.Parent = loadingBarFill
+
+local loadingBarGradient = Instance.new("UIGradient")
+loadingBarGradient.Color = ColorSequence.new{
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 50, 200)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(200, 80, 255)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(100, 50, 255))
+}
+loadingBarGradient.Parent = loadingBarFill
+
+local loadingBarGlow = Instance.new("ImageLabel")
+loadingBarGlow.Size = UDim2.new(1.05, 0, 3, 0)
+loadingBarGlow.Position = UDim2.new(-0.025, 0, -1, 0)
+loadingBarGlow.BackgroundTransparency = 1
+loadingBarGlow.Image = "rbxassetid://13135718668"
+loadingBarGlow.ImageColor3 = Color3.fromRGB(200, 100, 255)
+loadingBarGlow.ImageTransparency = 0.5
+loadingBarGlow.ZIndex = 6
+loadingBarGlow.Parent = loadingBarFill
+
+local loadingPercentage = Instance.new("TextLabel")
+loadingPercentage.Size = UDim2.new(0, 100, 0, 25)
+loadingPercentage.Position = UDim2.new(0.5, -50, 0.55, 25)
+loadingPercentage.BackgroundTransparency = 1
+loadingPercentage.Text = "0%"
+loadingPercentage.TextColor3 = Color3.fromRGB(200, 180, 255)
+loadingPercentage.TextSize = 16
+loadingPercentage.Font = Enum.Font.GothamBlack
+loadingPercentage.ZIndex = 6
+loadingPercentage.Parent = loadingScreen
+
+local scanLineEffect = Instance.new("Frame")
+scanLineEffect.Size = UDim2.new(1, 0, 0, 2)
+scanLineEffect.BackgroundColor3 = Color3.fromRGB(200, 150, 255)
+scanLineEffect.BackgroundTransparency = 0.6
+scanLineEffect.BorderSizePixel = 0
+scanLineEffect.ZIndex = 8
+scanLineEffect.Parent = loadingScreen
+
+local vignette = Instance.new("ImageLabel")
+vignette.Size = UDim2.new(1, 0, 1, 0)
+vignette.BackgroundTransparency = 1
+vignette.Image = "rbxassetid://13135718668"
+vignette.ImageColor3 = Color3.fromRGB(0, 0, 0)
+vignette.ImageTransparency = 0.5
+vignette.ZIndex = 7
+vignette.Parent = loadingScreen
+
+local cornerDecos = {}
+for i = 1, 4 do
+    local deco = Instance.new("Frame")
+    deco.Size = UDim2.new(0, 60, 0, 3)
+    deco.BackgroundColor3 = Color3.fromRGB(200, 100, 255)
+    deco.BorderSizePixel = 0
+    deco.ZIndex = 8
+    deco.Parent = loadingScreen
+    local deco2 = Instance.new("Frame")
+    deco2.Size = UDim2.new(0, 3, 0, 60)
+    deco2.BackgroundColor3 = Color3.fromRGB(200, 100, 255)
+    deco2.BorderSizePixel = 0
+    deco2.ZIndex = 8
+    deco2.Parent = loadingScreen
+    table.insert(cornerDecos, {deco, deco2})
+end
+
+cornerDecos[1][1].Position = UDim2.new(0, 40, 0, 40)
+cornerDecos[1][2].Position = UDim2.new(0, 40, 0, 40)
+cornerDecos[2][1].Position = UDim2.new(1, -100, 0, 40)
+cornerDecos[2][2].Position = UDim2.new(1, -43, 0, 40)
+cornerDecos[3][1].Position = UDim2.new(0, 40, 1, -43)
+cornerDecos[3][2].Position = UDim2.new(0, 40, 1, -103)
+cornerDecos[4][1].Position = UDim2.new(1, -100, 1, -43)
+cornerDecos[4][2].Position = UDim2.new(1, -43, 1, -103)
+
+local loadingDots = {}
+for i = 1, 3 do
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.new(0, 8, 0, 8)
+    dot.Position = UDim2.new(0.5, -44 + (i * 20), 0.58, 30)
+    dot.BackgroundColor3 = Color3.fromRGB(200, 100, 255)
+    dot.BorderSizePixel = 0
+    dot.ZIndex = 6
+    dot.Parent = loadingScreen
+    local dotCorner = Instance.new("UICorner")
+    dotCorner.CornerRadius = UDim.new(1, 0)
+    dotCorner.Parent = dot
+    table.insert(loadingDots, dot)
+end
+
+local function isVisible(targetPart)
+    local char = LocalPlayer.Character
+    if not char then return false end
+    
+    local head = char:FindFirstChild("Head")
+    local origin = head and head.Position or char:FindFirstChild("HumanoidRootPart").Position
+    
+    local direction = (targetPart.Position - origin).Unit
+    local distance = (targetPart.Position - origin).Magnitude
+    
+    local rayParams = RaycastParams.new()
+    rayParams.FilterDescendantsInstances = {char}
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    
+    local rayResult = Workspace:Raycast(origin, direction * distance, rayParams)
+    
+    if rayResult then
+        local hitPart = rayResult.Instance
+        return hitPart:IsDescendantOf(targetPart.Parent)
+    end
+    
+    return true
+end
+
+local function getRandomBodyPart(character)
+    local availableParts = {}
+    for _, partName in ipairs(bodyParts) do
+        local part = character:FindFirstChild(partName)
+        if part then
+            table.insert(availableParts, part)
+        end
+    end
+    if #availableParts == 0 then
+        local hrp = character:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            return hrp
+        end
+        return nil
+    end
+    return availableParts[math.random(1, #availableParts)]
+end
+
+local function getLocalTeam()
+    local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not playerGui then return nil end
+    local main = playerGui:FindFirstChild("Main")
+    if not main then return nil end
+    local mainGameFrame = main:FindFirstChild("MainGameFrame")
+    if not mainGameFrame then return nil end
+    local playersFrame = mainGameFrame:FindFirstChild("PlayersFrame")
+    if not playersFrame then return nil end
+    
+    local teamRed = playersFrame:FindFirstChild("TeamRedFrame")
+    local teamBlue = playersFrame:FindFirstChild("TeamBlueFrame")
+    
+    if teamRed and teamRed:FindFirstChild(LocalPlayer.Name) then
+        return "Red"
+    elseif teamBlue and teamBlue:FindFirstChild(LocalPlayer.Name) then
+        return "Blue"
+    end
+    return nil
+end
+
+local function getPlayerTeam(player)
+    local playerGui = player:FindFirstChildOfClass("PlayerGui")
+    if not playerGui then return nil end
+    local main = playerGui:FindFirstChild("Main")
+    if not main then return nil end
+    local mainGameFrame = main:FindFirstChild("MainGameFrame")
+    if not mainGameFrame then return nil end
+    local playersFrame = mainGameFrame:FindFirstChild("PlayersFrame")
+    if not playersFrame then return nil end
+    
+    local teamRed = playersFrame:FindFirstChild("TeamRedFrame")
+    local teamBlue = playersFrame:FindFirstChild("TeamBlueFrame")
+    
+    if teamRed and teamRed:FindFirstChild(player.Name) then
+        return "Red"
+    elseif teamBlue and teamBlue:FindFirstChild(player.Name) then
+        return "Blue"
+    end
+    return nil
+end
+
+local function refreshLocalTeam()
+    localTeamCache = getLocalTeam()
+    return localTeamCache
+end
+
+local function isEnemy(targetPlayer)
+    local myTeam = getLocalTeam()
+    local targetTeam = getPlayerTeam(targetPlayer)
+    
+    if myTeam and targetTeam then
+        return myTeam ~= targetTeam
+    end
+    
+    if LocalPlayer.Team and targetPlayer.Team then
+        return LocalPlayer.Team ~= targetPlayer.Team
+    end
+    
+    if LocalPlayer:GetAttribute("Team") and targetPlayer:GetAttribute("Team") then
+        return LocalPlayer:GetAttribute("Team") ~= targetPlayer:GetAttribute("Team")
+    end
+    
+    return false
+end
+
+local function getCurrentGun()
+    local char = LocalPlayer.Character
+    if not char then return nil end
+    for _, tool in ipairs(char:GetChildren()) do
+        if tool:IsA("Tool") and tool:FindFirstChild("Handle") then
+            return tool
+        end
+    end
+    return nil
+end
+
+local function getClosestEnemyAnywhere()
+    local char = LocalPlayer.Character
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return nil end
+    local myRoot = char.HumanoidRootPart
+    local closest = nil
+    local bestDist = math.huge
+    for _, p in Players:GetPlayers() do
+        if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("Humanoid") and p.Character.Humanoid.Health > 0 and isEnemy(p) then
+            local enemyChar = p.Character
+            local torso = enemyChar:FindFirstChild("HumanoidRootPart") or enemyChar:FindFirstChild("Torso") or enemyChar:FindFirstChild("UpperTorso")
+            if torso then
+                local dist = (torso.Position - myRoot.Position).Magnitude
+                if dist < bestDist then
+                    bestDist = dist
+                    closest = p
+                end
+            end
+        end
+    end
+    return closest
+end
+
+local function getClosestForSilentAim()
+    local targetPart, targetPlayer, closest = nil, nil, getgenv().SilentAim.FOV
+    local Cam = Workspace.CurrentCamera
+    
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character and isEnemy(p) then
+            local char = p.Character
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            
+            if hum and hum.Health > 0 then
+                local checkPart = getRandomBodyPart(char)
+                if checkPart and hrp then
+                    if isVisible(checkPart) then
+                        local screenPos, onScreen = Cam:WorldToViewportPoint(checkPart.Position)
+                        if onScreen then
+                            local mouseDist = (Vector2.new(screenPos.X, screenPos.Y) - Vector2.new(Cam.ViewportSize.X / 2, Cam.ViewportSize.Y / 2)).Magnitude
+                            if mouseDist < closest then
+                                closest = mouseDist
+                                targetPart = checkPart
+                                targetPlayer = p
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return targetPart, targetPlayer
+end
+
+local function perfectTorsoShot()
+    if not perfectShootEnabled then return end
+    local gun = getCurrentGun()
+    if not gun then return end
+    local target = getClosestEnemyAnywhere()
+    if not target or not target.Character then return end
+    local targetPart = getRandomBodyPart(target.Character)
+    if not targetPart then return end
+    local handle = gun:FindFirstChild("Handle")
+    if not handle then return end
+    local barrel = gun:FindFirstChild("Barrel") or handle:FindFirstChild("Barrel") or handle:FindFirstChild("Muzzle") or handle:FindFirstChildWhichIsA("Attachment") or handle
+    local muzzlePos = barrel.Position
+    local targetPos = targetPart.Position
+    local fire = gun:FindFirstChild("fire")
+    if fire then pcall(function() fire:FireServer() end) end
+    local beam = gun:FindFirstChild("showBeam")
+    if beam then pcall(function() beam:FireServer(targetPos, muzzlePos, handle) end) end
+    local kill = gun:FindFirstChild("kill")
+    if kill then pcall(function() kill:FireServer(target) end) end
+end
+
+local function connectGun(tool)
+    if tool:IsA("Tool") then
+        tool.Activated:Connect(function()
+            if perfectShootEnabled then
+                task.spawn(perfectTorsoShot)
+            end
+        end)
+    end
+end
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+    char.ChildAdded:Connect(connectGun)
+    for _, tool in char:GetChildren() do
+        connectGun(tool)
+    end
+end)
+
+if LocalPlayer.Character then
+    for _, tool in LocalPlayer.Character:GetChildren() do
+        connectGun(tool)
+    end
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "DANHUB"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+local button = Instance.new("ImageButton")
+button.Name = "DraggableButton"
+button.Size = UDim2.new(0, 50, 0, 50)
+button.Position = UDim2.new(1, -65, 0, 15)
+button.BackgroundTransparency = 1
+button.Image = "rbxassetid://78192826150107"
+button.ImageColor3 = Color3.fromRGB(190, 90, 255)
+button.AutoButtonColor = false
+button.Parent = screenGui
+
+local btnCorner = Instance.new("UICorner")
+btnCorner.CornerRadius = UDim.new(1, 0)
+btnCorner.Parent = button
+
+local btnStroke = Instance.new("UIStroke")
+btnStroke.Thickness = 2.5
+btnStroke.Color = Color3.fromRGB(255, 100, 255)
+btnStroke.Transparency = 0.2
+btnStroke.Parent = button
+
+local btnGradient = Instance.new("UIGradient")
+btnGradient.Color = ColorSequence.new{
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 50, 200)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(200, 80, 255)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(140, 50, 220))
+}
+btnGradient.Parent = btnStroke
+
+local btnGlow = Instance.new("ImageLabel")
+btnGlow.Size = UDim2.new(1.5, 0, 1.5, 0)
+btnGlow.Position = UDim2.new(-0.25, 0, -0.25, 0)
+btnGlow.BackgroundTransparency = 1
+btnGlow.Image = "rbxassetid://13135718668"
+btnGlow.ImageColor3 = Color3.fromRGB(255, 100, 255)
+btnGlow.ImageTransparency = 0.5
+btnGlow.ZIndex = 0
+btnGlow.Parent = button
+
+local menu = Instance.new("Frame")
+menu.Name = "MenuPopup"
+menu.Size = UDim2.new(0, 240, 0, 270)
+menu.BackgroundColor3 = Color3.fromRGB(25, 20, 40)
+menu.BackgroundTransparency = 0.03
+menu.Visible = false
+menu.ClipsDescendants = true
+menu.Parent = screenGui
+
+local menuCorner = Instance.new("UICorner")
+menuCorner.CornerRadius = UDim.new(0, 10)
+menuCorner.Parent = menu
+
+local menuStroke = Instance.new("UIStroke")
+menuStroke.Thickness = 1.5
+menuStroke.Color = Color3.fromRGB(180, 80, 255)
+menuStroke.Transparency = 0.15
+menuStroke.Parent = menu
+
+local menuGradient = Instance.new("UIGradient")
+menuGradient.Color = ColorSequence.new{
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(200, 80, 255)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(160, 70, 220)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(140, 50, 200))
+}
+menuGradient.Parent = menuStroke
+
+local borderContainer = Instance.new("Frame")
+borderContainer.Size = UDim2.new(1, 0, 1, 0)
+borderContainer.BackgroundTransparency = 1
+borderContainer.ZIndex = 10
+borderContainer.Parent = menu
+
+local borderTop = Instance.new("Frame")
+borderTop.Size = UDim2.new(1, 0, 0, 1.5)
+borderTop.BackgroundColor3 = Color3.fromRGB(200, 100, 255)
+borderTop.BorderSizePixel = 0
+borderTop.Parent = borderContainer
+
+local borderTopGrad = Instance.new("UIGradient")
+borderTopGrad.Color = ColorSequence.new{
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 50, 200)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(200, 100, 255)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(100, 50, 255))
+}
+borderTopGrad.Parent = borderTop
+
+local borderBottom = Instance.new("Frame")
+borderBottom.Size = UDim2.new(1, 0, 0, 1.5)
+borderBottom.Position = UDim2.new(0, 0, 1, -1.5)
+borderBottom.BackgroundColor3 = Color3.fromRGB(200, 100, 255)
+borderBottom.BorderSizePixel = 0
+borderBottom.Parent = borderContainer
+
+local borderBottomGrad = Instance.new("UIGradient")
+borderBottomGrad.Color = ColorSequence.new{
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(100, 50, 255)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(200, 100, 255)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 50, 200))
+}
+borderBottomGrad.Parent = borderBottom
+
+local borderLeft = Instance.new("Frame")
+borderLeft.Size = UDim2.new(0, 1.5, 1, 0)
+borderLeft.BackgroundColor3 = Color3.fromRGB(200, 100, 255)
+borderLeft.BorderSizePixel = 0
+borderLeft.Parent = borderContainer
+
+local borderLeftGrad = Instance.new("UIGradient")
+borderLeftGrad.Color = ColorSequence.new{
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 100, 255)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(100, 50, 255))
+}
+borderLeftGrad.Rotation = 90
+borderLeftGrad.Parent = borderLeft
+
+local borderRight = Instance.new("Frame")
+borderRight.Size = UDim2.new(0, 1.5, 1, 0)
+borderRight.Position = UDim2.new(1, -1.5, 0, 0)
+borderRight.BackgroundColor3 = Color3.fromRGB(200, 100, 255)
+borderRight.BorderSizePixel = 0
+borderRight.Parent = borderContainer
+
+local borderRightGrad = Instance.new("UIGradient")
+borderRightGrad.Color = ColorSequence.new{
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(100, 50, 255)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 100, 255))
+}
+borderRightGrad.Rotation = 90
+borderRightGrad.Parent = borderRight
+
+local cornerGlows = {}
+for i = 1, 4 do
+    local glow = Instance.new("ImageLabel")
+    glow.Size = UDim2.new(0, 30, 0, 30)
+    glow.BackgroundTransparency = 1
+    glow.Image = "rbxassetid://13135718668"
+    glow.ImageColor3 = Color3.fromRGB(200, 100, 255)
+    glow.ImageTransparency = 0.6
+    glow.ZIndex = 9
+    glow.Parent = borderContainer
+    table.insert(cornerGlows, glow)
+end
+cornerGlows[1].Position = UDim2.new(0, -15, 0, -15)
+cornerGlows[2].Position = UDim2.new(1, -15, 0, -15)
+cornerGlows[3].Position = UDim2.new(0, -15, 1, -15)
+cornerGlows[4].Position = UDim2.new(1, -15, 1, -15)
+
+local particlesContainer = Instance.new("Frame")
+particlesContainer.Size = UDim2.new(1, 0, 1, 0)
+particlesContainer.BackgroundTransparency = 1
+particlesContainer.ZIndex = 8
+particlesContainer.Parent = menu
+
+local menuParticles = {}
+for i = 1, 8 do
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.new(0, 3, 0, 3)
+    dot.BackgroundColor3 = Color3.fromRGB(200, 150, 255)
+    dot.BorderSizePixel = 0
+    dot.ZIndex = 8
+    dot.Parent = particlesContainer
+    local dotCorner = Instance.new("UICorner")
+    dotCorner.CornerRadius = UDim.new(1, 0)
+    dotCorner.Parent = dot
+    table.insert(menuParticles, {
+        obj = dot,
+        speed = 0.3 + math.random() * 1.2,
+        offset = math.random() * math.pi * 2,
+        radius = 0.25 + math.random() * 0.45,
+        baseY = math.random()
+    })
+end
+
+local scanLine = Instance.new("Frame")
+scanLine.Size = UDim2.new(1, 0, 0, 1)
+scanLine.BackgroundColor3 = Color3.fromRGB(200, 150, 255)
+scanLine.BackgroundTransparency = 0.5
+scanLine.BorderSizePixel = 0
+scanLine.ZIndex = 6
+scanLine.Parent = menu
+
+local topGlow = Instance.new("ImageLabel")
+topGlow.Size = UDim2.new(1, 0, 0, 60)
+topGlow.BackgroundTransparency = 1
+topGlow.Image = "rbxassetid://13135718668"
+topGlow.ImageColor3 = Color3.fromRGB(150, 70, 255)
+topGlow.ImageTransparency = 0.7
+topGlow.ZIndex = 1
+topGlow.Parent = menu
+
+local menuImg = Instance.new("ImageLabel")
+menuImg.Size = UDim2.new(0, 35, 0, 35)
+menuImg.Position = UDim2.new(0.5, -17.5, 0, 8)
+menuImg.BackgroundTransparency = 1
+menuImg.Image = "rbxassetid://78192826150107"
+menuImg.ImageColor3 = Color3.fromRGB(200, 100, 255)
+menuImg.ZIndex = 15
+menuImg.Parent = menu
+
+local imgCorner = Instance.new("UICorner")
+imgCorner.CornerRadius = UDim.new(1, 0)
+imgCorner.Parent = menuImg
+
+local imgGlow = Instance.new("ImageLabel")
+imgGlow.Size = UDim2.new(1.8, 0, 1.8, 0)
+imgGlow.Position = UDim2.new(-0.4, 0, -0.4, 0)
+imgGlow.BackgroundTransparency = 1
+imgGlow.Image = "rbxassetid://13135718668"
+imgGlow.ImageColor3 = Color3.fromRGB(200, 100, 255)
+imgGlow.ImageTransparency = 0.55
+imgGlow.ZIndex = 14
+imgGlow.Parent = menuImg
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 38)
+header.Position = UDim2.new(0, 0, 0, 48)
+header.BackgroundColor3 = Color3.fromRGB(170, 65, 250)
+header.ZIndex = 15
+header.Parent = menu
+
+local headerCorner = Instance.new("UICorner")
+headerCorner.CornerRadius = UDim.new(0, 10)
+headerCorner.Parent = header
+
+local headerGlow = Instance.new("ImageLabel")
+headerGlow.Size = UDim2.new(1.15, 0, 1.5, 0)
+headerGlow.Position = UDim2.new(-0.075, 0, -0.25, 0)
+headerGlow.BackgroundTransparency = 1
+headerGlow.Image = "rbxassetid://13135718668"
+headerGlow.ImageColor3 = Color3.fromRGB(170, 65, 250)
+headerGlow.ImageTransparency = 0.55
+headerGlow.ZIndex = 14
+headerGlow.Parent = header
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -8, 1, 0)
+title.Position = UDim2.new(0, 4, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "JOS1K"
+title.TextColor3 = Color3.fromRGB(255, 255, 255)
+title.TextSize = 13
+title.Font = Enum.Font.GothamBold
+title.TextStrokeTransparency = 0.3
+title.TextStrokeColor3 = Color3.fromRGB(255, 0, 255)
+title.ZIndex = 16
+title.Parent = header
+
+local separatorLine = Instance.new("Frame")
+separatorLine.Size = UDim2.new(0.9, 0, 0, 1)
+separatorLine.Position = UDim2.new(0.05, 0, 0, 90)
+separatorLine.BackgroundColor3 = Color3.fromRGB(180, 80, 255)
+separatorLine.BackgroundTransparency = 0.5
+separatorLine.BorderSizePixel = 0
+separatorLine.ZIndex = 12
+separatorLine.Parent = menu
+
+local function animateButton(btn, isActive)
+    local originalSize = btn.Size
+    local scaleSize = UDim2.new(originalSize.X.Scale, originalSize.X.Offset, originalSize.Y.Scale, originalSize.Y.Offset * 0.93)
+    local tween1 = TweenService:Create(btn, TweenInfo.new(0.06, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = scaleSize})
+    tween1:Play()
+    tween1.Completed:Connect(function()
+        local tween2 = TweenService:Create(btn, TweenInfo.new(0.06, Enum.EasingStyle.Elastic, Enum.EasingDirection.Out), {Size = originalSize})
+        tween2:Play()
+    end)
+end
+
+local function createToggle(text, yPos)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0.9, 0, 0, 32)
+    btn.Position = UDim2.new(0.05, 0, 0, yPos)
+    btn.BackgroundColor3 = Color3.fromRGB(90, 60, 140)
+    btn.Text = "  " .. text .. "  OFF"
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.TextSize = 11
+    btn.Font = Enum.Font.GothamBold
+    btn.TextXAlignment = Enum.TextXAlignment.Left
+    btn.ZIndex = 12
+    btn.AutoButtonColor = false
+    btn.Parent = menu
+    
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 7)
+    corner.Parent = btn
+    
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(180, 90, 255)
+    stroke.Thickness = 1.5
+    stroke.Transparency = 0.25
+    stroke.Parent = btn
+    
+    local btnGlowImg = Instance.new("ImageLabel")
+    btnGlowImg.Size = UDim2.new(1.06, 0, 1.4, 0)
+    btnGlowImg.Position = UDim2.new(-0.03, 0, -0.2, 0)
+    btnGlowImg.BackgroundTransparency = 1
+    btnGlowImg.Image = "rbxassetid://13135718668"
+    btnGlowImg.ImageColor3 = Color3.fromRGB(180, 100, 255)
+    btnGlowImg.ImageTransparency = 0.8
+    btnGlowImg.ZIndex = 11
+    btnGlowImg.Visible = false
+    btnGlowImg.Parent = btn
+    
+    btn.MouseEnter:Connect(function()
+        TweenService:Create(btn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(110, 80, 160)}):Play()
+        btnGlowImg.Visible = true
+        TweenService:Create(btnGlowImg, TweenInfo.new(0.2), {ImageTransparency = 0.45}):Play()
+    end)
+    
+    btn.MouseLeave:Connect(function()
+        TweenService:Create(btn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(90, 60, 140)}):Play()
+        TweenService:Create(btnGlowImg, TweenInfo.new(0.2), {ImageTransparency = 0.8}):Play()
+        task.wait(0.2)
+        btnGlowImg.Visible = false
+    end)
+    
+    return btn, stroke
+end
+
+local perfectShootBtn, psStroke = createToggle("SILENT AIM", 95)
+local espBtn, espStroke = createToggle("CHAMS ESP", 132)
+
+local hitboxFrame = Instance.new("Frame")
+hitboxFrame.Size = UDim2.new(0.9, 0, 0, 80)
+hitboxFrame.Position = UDim2.new(0.05, 0, 0, 169)
+hitboxFrame.BackgroundColor3 = Color3.fromRGB(90, 60, 140)
+hitboxFrame.BackgroundTransparency = 0.35
+hitboxFrame.ZIndex = 12
+hitboxFrame.Parent = menu
+
+local hitboxCorner = Instance.new("UICorner")
+hitboxCorner.CornerRadius = UDim.new(0, 7)
+hitboxCorner.Parent = hitboxFrame
+
+local hitboxStroke = Instance.new("UIStroke")
+hitboxStroke.Color = Color3.fromRGB(180, 90, 255)
+hitboxStroke.Thickness = 1.5
+hitboxStroke.Transparency = 0.25
+hitboxStroke.Parent = hitboxFrame
+
+local hitboxTitle = Instance.new("TextLabel")
+hitboxTitle.Size = UDim2.new(0.9, 0, 0, 14)
+hitboxTitle.Position = UDim2.new(0.05, 0, 0, 3)
+hitboxTitle.BackgroundTransparency = 1
+hitboxTitle.Text = "HITBOX EXPANDER"
+hitboxTitle.TextColor3 = Color3.fromRGB(200, 180, 255)
+hitboxTitle.TextSize = 9
+hitboxTitle.Font = Enum.Font.GothamBold
+hitboxTitle.ZIndex = 13
+hitboxTitle.Parent = hitboxFrame
+
+local hitboxBtn = Instance.new("TextButton")
+hitboxBtn.Size = UDim2.new(0.45, 0, 0, 24)
+hitboxBtn.Position = UDim2.new(0.03, 0, 0, 20)
+hitboxBtn.BackgroundColor3 = Color3.fromRGB(90, 60, 140)
+hitboxBtn.Text = " OFF"
+hitboxBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+hitboxBtn.TextSize = 10
+hitboxBtn.Font = Enum.Font.GothamBold
+hitboxBtn.ZIndex = 13
+hitboxBtn.AutoButtonColor = false
+hitboxBtn.Parent = hitboxFrame
+
+local hitboxBtnCorner = Instance.new("UICorner")
+hitboxBtnCorner.CornerRadius = UDim.new(0, 5)
+hitboxBtnCorner.Parent = hitboxBtn
+
+local hitboxValueInput = Instance.new("TextBox")
+hitboxValueInput.Size = UDim2.new(0.45, 0, 0, 24)
+hitboxValueInput.Position = UDim2.new(0.52, 0, 0, 20)
+hitboxValueInput.BackgroundColor3 = Color3.fromRGB(50, 40, 70)
+hitboxValueInput.Text = tostring(hitboxSize)
+hitboxValueInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+hitboxValueInput.TextSize = 12
+hitboxValueInput.Font = Enum.Font.GothamBold
+hitboxValueInput.PlaceholderText = "1-50"
+hitboxValueInput.PlaceholderColor3 = Color3.fromRGB(150, 150, 150)
+hitboxValueInput.ZIndex = 13
+hitboxValueInput.Parent = hitboxFrame
+
+local hitboxInputCorner = Instance.new("UICorner")
+hitboxInputCorner.CornerRadius = UDim.new(0, 5)
+hitboxInputCorner.Parent = hitboxValueInput
+
+local hitboxInputStroke = Instance.new("UIStroke")
+hitboxInputStroke.Color = Color3.fromRGB(0, 180, 255)
+hitboxInputStroke.Thickness = 1.2
+hitboxInputStroke.Transparency = 0.35
+hitboxInputStroke.Parent = hitboxValueInput
+
+local sliderBg = Instance.new("Frame")
+sliderBg.Size = UDim2.new(0.9, 0, 0, 6)
+sliderBg.Position = UDim2.new(0.05, 0, 0, 50)
+sliderBg.BackgroundColor3 = Color3.fromRGB(45, 35, 65)
+sliderBg.BackgroundTransparency = 0.5
+sliderBg.ZIndex = 13
+sliderBg.Parent = hitboxFrame
+
+local sliderCorner = Instance.new("UICorner")
+sliderCorner.CornerRadius = UDim.new(1, 0)
+sliderCorner.Parent = sliderBg
+
+local sliderFill = Instance.new("Frame")
+sliderFill.Size = UDim2.new((hitboxSize - 1) / 49, 0, 1, 0)
+sliderFill.BackgroundColor3 = Color3.fromRGB(0, 180, 255)
+sliderFill.ZIndex = 14
+sliderFill.Parent = sliderBg
+
+local sliderCornerFill = Instance.new("UICorner")
+sliderCornerFill.CornerRadius = UDim.new(1, 0)
+sliderCornerFill.Parent = sliderFill
+
+local sizeLabel = Instance.new("TextLabel")
+sizeLabel.Size = UDim2.new(0.9, 0, 0, 12)
+sizeLabel.Position = UDim2.new(0.05, 0, 0, 62)
+sizeLabel.BackgroundTransparency = 1
+sizeLabel.Text = "Size: " .. hitboxSize
+sizeLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+sizeLabel.TextSize = 9
+sizeLabel.Font = Enum.Font.Gotham
+sizeLabel.TextXAlignment = Enum.TextXAlignment.Center
+sizeLabel.ZIndex = 13
+sizeLabel.Parent = hitboxFrame
+
+local function storeOriginalHitbox(player)
+    if not originalHitboxSizes[player] and player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+        local hrp = player.Character.HumanoidRootPart
+        originalHitboxSizes[player] = {
+            Size = hrp.Size,
+            Transparency = hrp.Transparency,
+            Color = hrp.Color,
+            Material = hrp.Material,
+            CanCollide = hrp.CanCollide
+        }
+    end
+end
+
+local function restoreOriginalHitbox(player)
+    if originalHitboxSizes[player] and player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+        local hrp = player.Character.HumanoidRootPart
+        local original = originalHitboxSizes[player]
+        hrp.Size = original.Size
+        hrp.Transparency = original.Transparency
+        hrp.Color = original.Color
+        hrp.Material = original.Material
+        hrp.CanCollide = original.CanCollide
+        originalHitboxSizes[player] = nil
+    end
+end
+
+local function updateHitboxPlayers()
+    for _, v in pairs(Players:GetPlayers()) do
+        if v ~= LocalPlayer and not table.find(affectedPlayers, v) then
+            if v.Character and v.Character:FindFirstChild("HumanoidRootPart") then
+                table.insert(affectedPlayers, v)
+                if hitboxEnabled then
+                    storeOriginalHitbox(v)
+                end
+            end
+        end
+    end
+    
+    for i = #affectedPlayers, 1, -1 do
+        local v = affectedPlayers[i]
+        if not v.Parent or not v.Character or not v.Character:FindFirstChild("HumanoidRootPart") then
+            if hitboxEnabled then
+                restoreOriginalHitbox(v)
+            end
+            table.remove(affectedPlayers, i)
+        end
+    end
+end
+
+local function applyHitbox()
+    if not hitboxEnabled then return end
+    
+    for _, v in pairs(affectedPlayers) do
+        if v.Character and v.Character:FindFirstChild("HumanoidRootPart") then
+            local hrp = v.Character.HumanoidRootPart
+            local humanoid = v.Character:FindFirstChild("Humanoid")
+            
+            if humanoid and humanoid.Health > 0 then
+                if isVisible(hrp) then
+                    if not originalHitboxSizes[v] then
+                        storeOriginalHitbox(v)
+                    end
+                    
+                    local newSize = Vector3.new(hitboxSize, hitboxSize, hitboxSize)
+                    if hrp.Size ~= newSize then
+                        hrp.Size = newSize
+                    end
+                    
+                    hrp.Transparency = 0.5
+                    hrp.Color = Color3.fromRGB(0, 100, 255)
+                    hrp.Material = Enum.Material.Neon
+                    hrp.CanCollide = false
+                else
+                    if originalHitboxSizes[v] then
+                        restoreOriginalHitbox(v)
+                    end
+                end
+            elseif originalHitboxSizes[v] then
+                restoreOriginalHitbox(v)
+            end
+        end
+    end
+end
+
+local function enableHitbox()
+    if hitboxEnabled then return end
+    hitboxEnabled = true
+    hitboxBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 50)
+    hitboxBtn.Text = " ON"
+    animateButton(hitboxBtn, true)
+    
+    updateHitboxPlayers()
+    
+    for _, v in pairs(affectedPlayers) do
+        storeOriginalHitbox(v)
+    end
+    
+    applyHitbox()
+end
+
+local function disableHitbox()
+    if not hitboxEnabled then return end
+    hitboxEnabled = false
+    hitboxBtn.BackgroundColor3 = Color3.fromRGB(90, 60, 140)
+    hitboxBtn.Text = " OFF"
+    animateButton(hitboxBtn, false)
+    
+    for _, v in pairs(affectedPlayers) do
+        restoreOriginalHitbox(v)
+    end
+end
+
+local function setHitboxSize(newSize)
+    local clampedSize = math.clamp(newSize, 1, 50)
+    if hitboxSize == clampedSize then return end
+    
+    hitboxSize = clampedSize
+    sliderFill.Size = UDim2.new((hitboxSize - 1) / 49, 0, 1, 0)
+    hitboxValueInput.Text = tostring(hitboxSize)
+    sizeLabel.Text = "Size: " .. hitboxSize
+    
+    if hitboxEnabled then
+        applyHitbox()
+    end
+end
+
+hitboxBtn.MouseButton1Click:Connect(function()
+    if hitboxEnabled then
+        disableHitbox()
+    else
+        enableHitbox()
+    end
+end)
+
+hitboxValueInput.FocusLost:Connect(function(enterPressed)
+    if enterPressed then
+        local value = tonumber(hitboxValueInput.Text)
+        if value then
+            setHitboxSize(math.floor(value))
+        else
+            hitboxValueInput.Text = tostring(hitboxSize)
+        end
+    end
+end)
+
+local draggingSlider = false
+sliderBg.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        draggingSlider = true
+        local xPos = math.clamp((input.Position.X - sliderBg.AbsolutePosition.X) / sliderBg.AbsoluteSize.X, 0, 1)
+        local newSize = math.floor(1 + (xPos * 49))
+        setHitboxSize(newSize)
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if draggingSlider and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local xPos = math.clamp((input.Position.X - sliderBg.AbsolutePosition.X) / sliderBg.AbsoluteSize.X, 0, 1)
+        local newSize = math.floor(1 + (xPos * 49))
+        setHitboxSize(newSize)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        draggingSlider = false
+    end
+end)
+
+local function updateESP()
+    if not espEnabled then return end
+    
+    for _, otherPlayer in pairs(Players:GetPlayers()) do
+        if otherPlayer ~= LocalPlayer then
+            local character = otherPlayer.Character
+            if character and character:FindFirstChild("HumanoidRootPart") then
+                local humanoid = character:FindFirstChild("Humanoid")
+                if humanoid and humanoid.Health > 0 then
+                    local highlight = highlightObjects[otherPlayer]
+                    
+                    if not highlight or highlight.Parent ~= character then
+                        if highlight then
+                            pcall(function() highlight:Destroy() end)
+                        end
+                        
+                        highlight = Instance.new("Highlight")
+                        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                        highlight.FillTransparency = 0.5
+                        highlight.OutlineTransparency = 0.3
+                        highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+                        
+                        if isEnemy(otherPlayer) then
+                            highlight.FillColor = Color3.fromRGB(255, 50, 50)
+                        else
+                            highlight.FillColor = Color3.fromRGB(50, 100, 255)
+                        end
+                        
+                        highlight.Parent = character
+                        highlightObjects[otherPlayer] = highlight
+                    else
+                        if isEnemy(otherPlayer) then
+                            highlight.FillColor = Color3.fromRGB(255, 50, 50)
+                        else
+                            highlight.FillColor = Color3.fromRGB(50, 100, 255)
+                        end
+                    end
+                else
+                    if highlightObjects[otherPlayer] then
+                        pcall(function() highlightObjects[otherPlayer]:Destroy() end)
+                        highlightObjects[otherPlayer] = nil
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function clearESP()
+    for _, highlight in pairs(highlightObjects) do
+        pcall(function() highlight:Destroy() end)
+    end
+    highlightObjects = {}
+end
+
+local dragging = false
+local dragStart
+local startPos
+
+button.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = button.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - dragStart
+        local newPosition = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        button.Position = newPosition
+    end
+end)
+
+button.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+
+local menuDragging = false
+local menuDragStart
+local menuStartPos
+
+header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        menuDragging = true
+        menuDragStart = input.Position
+        menuStartPos = menu.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if menuDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - menuDragStart
+        local newPosition = UDim2.new(menuStartPos.X.Scale, menuStartPos.X.Offset + delta.X, menuStartPos.Y.Scale, menuStartPos.Y.Offset + delta.Y)
+        menu.Position = newPosition
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        menuDragging = false
+    end
+end)
+
+button.MouseButton1Click:Connect(function()
+    if menu.Visible then
+        TweenService:Create(menu, TweenInfo.new(0.12), {BackgroundTransparency = 1}):Play()
+        task.wait(0.08)
+        menu.Visible = false
+    else
+        local buttonPos = button.AbsolutePosition
+        local buttonSize = button.AbsoluteSize
+        local menuSize = menu.AbsoluteSize
+        local screenSize = screenGui.AbsoluteSize
+        
+        local targetX = buttonPos.X - menuSize.X - 8
+        if targetX < 0 then
+            targetX = buttonPos.X + buttonSize.X + 8
+        end
+        if targetX + menuSize.X > screenSize.X then
+            targetX = screenSize.X - menuSize.X - 5
+        end
+        
+        local targetY = buttonPos.Y - 20
+        if targetY < 5 then
+            targetY = 5
+        end
+        if targetY + menuSize.Y > screenSize.Y then
+            targetY = screenSize.Y - menuSize.Y - 5
+        end
+        
+        menu.Position = UDim2.new(0, targetX, 0, targetY)
+        menu.BackgroundTransparency = 1
+        menu.Visible = true
+        TweenService:Create(menu, TweenInfo.new(0.18, Enum.EasingStyle.Elastic, Enum.EasingDirection.Out), {BackgroundTransparency = 0.03}):Play()
+        
+        local bounceTween = TweenService:Create(menu, TweenInfo.new(0.08, Enum.EasingStyle.Elastic, Enum.EasingDirection.Out), {
+            Position = UDim2.new(0, targetX + 2, 0, targetY + 2)
+        })
+        bounceTween:Play()
+        bounceTween.Completed:Connect(function()
+            TweenService:Create(menu, TweenInfo.new(0.04), {
+                Position = UDim2.new(0, targetX, 0, targetY)
+            }):Play()
+        end)
+    end
+end)
+
+perfectShootBtn.MouseButton1Click:Connect(function()
+    getgenv().SilentAim.Enabled = not getgenv().SilentAim.Enabled
+    if getgenv().SilentAim.Enabled then
+        perfectShootBtn.BackgroundColor3 = Color3.fromRGB(0, 220, 50)
+        psStroke.Color = Color3.fromRGB(0, 255, 80)
+        perfectShootBtn.Text = "  SILENT AIM ON"
+    else
+        perfectShootBtn.BackgroundColor3 = Color3.fromRGB(90, 60, 140)
+        psStroke.Color = Color3.fromRGB(180, 90, 255)
+        perfectShootBtn.Text = "  SILENT AIM OFF"
+    end
+    animateButton(perfectShootBtn, getgenv().SilentAim.Enabled)
+end)
+
+espBtn.MouseButton1Click:Connect(function()
+    espEnabled = not espEnabled
+    if espEnabled then
+        espBtn.BackgroundColor3 = Color3.fromRGB(0, 220, 50)
+        espStroke.Color = Color3.fromRGB(0, 255, 80)
+        espBtn.Text = "  CHAMS ESP  ON"
+        updateESP()
+    else
+        espBtn.BackgroundColor3 = Color3.fromRGB(90, 60, 140)
+        espStroke.Color = Color3.fromRGB(180, 90, 255)
+        espBtn.Text = "  CHAMS ESP  OFF"
+        clearESP()
+    end
+    animateButton(espBtn, espEnabled)
+end)
+
+Players.PlayerAdded:Connect(function()
+    if espEnabled then
+        task.wait(0.5)
+        updateESP()
+    end
+    if hitboxEnabled then
+        updateHitboxPlayers()
+    end
+end)
+
+Players.PlayerRemoving:Connect(function(p)
+    local highlight = highlightObjects[p]
+    if highlight then
+        pcall(function() highlight:Destroy() end)
+        highlightObjects[p] = nil
+    end
+    if hitboxEnabled then
+        restoreOriginalHitbox(p)
+        for i, v in pairs(affectedPlayers) do
+            if v == p then
+                table.remove(affectedPlayers, i)
+                break
+            end
+        end
+    end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function()
+    if espEnabled then
+        task.wait(0.5)
+        updateESP()
+    end
+end)
+
+local lastESPUpdate = 0
+RunService.RenderStepped:Connect(function()
+    if espEnabled then
+        local now = tick()
+        if now - lastESPUpdate >= 0.5 then
+            pcall(updateESP)
+            lastESPUpdate = now
+        end
+    end
+    if hitboxEnabled then
+        pcall(applyHitbox)
+    end
+    fovCircle.Visible = false
+    fovCircle.Radius = getgenv().SilentAim.FOV
+    fovCircle.Position = Vector2.new(Workspace.CurrentCamera.ViewportSize.X / 2, Workspace.CurrentCamera.ViewportSize.Y / 2)
+end)
+
+if hookmetamethod and checkcaller then
+    local oldIndex
+    oldIndex = hookmetamethod(game, "__index", function(self, index)
+        if not getgenv().SilentAim.Enabled or self ~= LocalPlayer:GetMouse() or index ~= "Hit" or checkcaller() then
+            return oldIndex(self, index)
+        end
+
+        local targetPart, targetPlayer = getClosestForSilentAim()
+        
+        if targetPart and targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChild("HumanoidRootPart") then
+            local predFactor = getgenv().SilentAim.Prediction / 100
+            return CFrame.new(targetPart.Position + targetPlayer.Character.HumanoidRootPart.AssemblyLinearVelocity * 0.08 * predFactor)
+        end
+
+        return oldIndex(self, index)
+    end)
+end
+
+Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+    fovCircle.Position = Vector2.new(Workspace.CurrentCamera.ViewportSize.X / 2, Workspace.CurrentCamera.ViewportSize.Y / 2)
+end)
+
+task.spawn(function()
+    while true do
+        btnGradient.Rotation = (btnGradient.Rotation + 3) % 360
+        btnStroke.Transparency = 0.1 + math.sin(tick() * 4) * 0.12
+        btnGlow.ImageTransparency = 0.4 + math.sin(tick() * 3.5) * 0.2
+        btnGlow.Rotation = (btnGlow.Rotation + 1) % 360
+        task.wait(0.02)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if menu.Visible then
+            menuGradient.Rotation = (menuGradient.Rotation + 2) % 360
+            
+            borderTopGrad.Rotation = (borderTopGrad.Rotation + 2.5) % 360
+            borderBottomGrad.Rotation = (borderBottomGrad.Rotation - 2.5) % 360
+            borderLeftGrad.Rotation = (borderLeftGrad.Rotation + 2.5) % 360
+            borderRightGrad.Rotation = (borderRightGrad.Rotation - 2.5) % 360
+            
+            borderTop.BackgroundTransparency = 0.3 + math.sin(tick() * 5) * 0.35
+            borderBottom.BackgroundTransparency = 0.3 + math.cos(tick() * 5) * 0.35
+            borderLeft.BackgroundTransparency = 0.3 + math.sin(tick() * 5 + 1) * 0.35
+            borderRight.BackgroundTransparency = 0.3 + math.cos(tick() * 5 + 1) * 0.35
+            
+            local scanPos = ((tick() * 0.4) % 1.4) - 0.2
+            scanLine.Position = UDim2.new(0, 0, scanPos, 0)
+            scanLine.BackgroundTransparency = 0.3 + math.sin(tick() * 6) * 0.5
+            
+            topGlow.ImageTransparency = 0.6 + math.sin(tick() * 3) * 0.25
+            
+            for _, pData in ipairs(menuParticles) do
+                if pData.obj and pData.obj.Parent then
+                    local angle = tick() * pData.speed + pData.offset
+                    local x = 0.5 + math.cos(angle) * pData.radius
+                    local y = pData.baseY + math.sin(angle * 1.5) * 0.15
+                    pData.obj.Position = UDim2.new(x, 0, y, 0)
+                    pData.obj.BackgroundTransparency = 0.2 + math.sin(tick() * 3 + pData.offset) * 0.5
+                end
+            end
+            
+            for i, cornerGlow in ipairs(cornerGlows) do
+                if cornerGlow and cornerGlow.Parent then
+                    cornerGlow.ImageTransparency = 0.4 + math.sin(tick() * 3.5 + i) * 0.35
+                    cornerGlow.Rotation = (cornerGlow.Rotation + (1 + i * 0.5)) % 360
+                    cornerGlow.Size = UDim2.new(0, 25 + math.sin(tick() * 4 + i) * 8, 0, 25 + math.sin(tick() * 4 + i) * 8)
+                end
+            end
+            
+            imgGlow.Rotation = (imgGlow.Rotation + 1.8) % 360
+            imgGlow.ImageTransparency = 0.45 + math.sin(tick() * 2.8) * 0.25
+            headerGlow.ImageTransparency = 0.45 + math.cos(tick() * 2.8) * 0.25
+            
+            separatorLine.BackgroundTransparency = 0.4 + math.sin(tick() * 3) * 0.3
+        end
+        task.wait(0.025)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if hitboxEnabled then
+            updateHitboxPlayers()
+        end
+        task.wait(1)
+    end
+end)
+
+task.spawn(function()
+    while loadingScreen and loadingScreen.Parent do
+        for _, p in ipairs(loadingParticles) do
+            if p.obj and p.obj.Parent then
+                local newX = p.obj.Position.X.Scale + p.speedX
+                local newY = p.obj.Position.Y.Scale + p.speedY
+                if newX < 0 then newX = 1 elseif newX > 1 then newX = 0 end
+                if newY < 0 then newY = 1 elseif newY > 1 then newY = 0 end
+                p.obj.Position = UDim2.new(newX, 0, newY, 0)
+                p.obj.BackgroundTransparency = p.baseTransparency + math.sin(tick() * 3 + p.speedX * 100) * 0.2
+                p.glow.ImageTransparency = 0.6 + math.sin(tick() * p.glowSpeed) * 0.2
+            end
+        end
+        
+        for _, h in ipairs(hexagons) do
+            if h.obj and h.obj.Parent then
+                h.obj.Rotation += h.rotSpeed
+                local floatOffset = math.sin(tick() * h.floatSpeed) * h.floatAmp
+                h.obj.Position = UDim2.new(h.obj.Position.X.Scale, h.obj.Position.X.Offset, h.baseY + floatOffset / 1000, 0)
+            end
+        end
+        
+        loadingLogo.Rotation += 2
+        logoGlow.Rotation -= 1.5
+        logoGlow2.Rotation += 1
+        logoGlow.ImageTransparency = 0.4 + math.sin(tick() * 3) * 0.2
+        logoGlow2.ImageTransparency = 0.6 + math.cos(tick() * 2.5) * 0.2
+        logoOuterRing.Rotation += 1.5
+        logoInnerRing.Rotation -= 1
+        
+        centerGlowContainer.Rotation += 0.5
+        centerGlow.ImageTransparency = 0.7 + math.sin(tick() * 2) * 0.15
+        centerGlow2.ImageTransparency = 0.6 + math.cos(tick() * 2.5) * 0.15
+        
+        loadingBgGradient.Rotation += 0.3
+        
+        local scanPos = ((tick() * 0.5) % 1.5) - 0.25
+        scanLineEffect.Position = UDim2.new(0, 0, scanPos, 0)
+        scanLineEffect.BackgroundTransparency = 0.5 + math.sin(tick() * 5) * 0.3
+        
+        vignette.ImageTransparency = 0.5 + math.sin(tick() * 1.5) * 0.1
+        
+        for i, decoPair in ipairs(cornerDecos) do
+            decoPair[1].BackgroundTransparency = 0.3 + math.sin(tick() * 4 + i) * 0.3
+            decoPair[2].BackgroundTransparency = 0.3 + math.cos(tick() * 4 + i) * 0.3
+        end
+        
+        for i, dot in ipairs(loadingDots) do
+            dot.BackgroundTransparency = 0.3 + math.sin(tick() * 5 + i) * 0.5
+            dot.Size = UDim2.new(0, 6 + math.sin(tick() * 4 + i) * 3, 0, 6 + math.sin(tick() * 4 + i) * 3)
+        end
+        
+        task.wait(0.02)
+    end
+end)
+
+task.spawn(function()
+    local messages = {
+        "INICIALIZANDO",
+        "CARGANDO",
+        "20",
+        "+",
+        "20",
+        "+",
+        "20",
+        "+",
+        "7",
+        "HAY ES MUY FACIL PROFESORA 67 67 67 67 67 BRO ESTO ES PATETICO BYE"
+    }
+    
+    for i = 0, 100, 1 do
+        local msgIndex = math.floor(i / 10) + 1
+        if msgIndex > #messages then msgIndex = #messages end
+        loadingSubtitle.Text = messages[msgIndex]
+        
+        loadingBarFill.Size = UDim2.new(i / 100, 0, 1, 0)
+        loadingPercentage.Text = i .. "%"
+        
+        if i >= 95 then
+            loadingBarGradient.Color = ColorSequence.new{
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 255, 100)),
+                ColorSequenceKeypoint.new(0.5, Color3.fromRGB(100, 255, 150)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 200, 80))
+            }
+        elseif i >= 70 then
+            loadingBarGradient.Color = ColorSequence.new{
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(100, 255, 100)),
+                ColorSequenceKeypoint.new(0.5, Color3.fromRGB(150, 255, 150)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(50, 255, 100))
+            }
+        elseif i >= 40 then
+            loadingBarGradient.Color = ColorSequence.new{
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 200, 50)),
+                ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 150, 100)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 100, 50))
+            }
+        end
+        
+        task.wait(0.015 + math.random() * 0.02)
+    end
+    
+    task.wait(0.5)
+    
+    for _, dot in ipairs(loadingDots) do
+        TweenService:Create(dot, TweenInfo.new(0.3), {BackgroundTransparency = 1}):Play()
+    end
+    
+    local fadeOut = TweenService:Create(loadingBg, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {BackgroundTransparency = 1})
+    local fadeOutGrid = TweenService:Create(gridContainer, TweenInfo.new(0.5), {BackgroundTransparency = 1})
+    local fadeOutParticles = TweenService:Create(particlesHolder, TweenInfo.new(0.5), {BackgroundTransparency = 1})
+    local fadeOutHex = TweenService:Create(hexagonsContainer, TweenInfo.new(0.5), {BackgroundTransparency = 1})
+    local fadeOutCenter = TweenService:Create(centerGlowContainer, TweenInfo.new(0.5), {BackgroundTransparency = 1})
+    local fadeOutLogo = TweenService:Create(loadingLogoContainer, TweenInfo.new(0.5), {BackgroundTransparency = 1})
+    local fadeOutTitle = TweenService:Create(loadingTitle, TweenInfo.new(0.5), {TextTransparency = 1})
+    local fadeOutTitleGlow = TweenService:Create(loadingTitleGlow, TweenInfo.new(0.5), {TextTransparency = 1})
+    local fadeOutSub = TweenService:Create(loadingSubtitle, TweenInfo.new(0.5), {TextTransparency = 1})
+    local fadeOutBarBg = TweenService:Create(loadingBarBg, TweenInfo.new(0.5), {BackgroundTransparency = 1})
+    local fadeOutBarFill = TweenService:Create(loadingBarFill, TweenInfo.new(0.5), {BackgroundTransparency = 1})
+    local fadeOutPercent = TweenService:Create(loadingPercentage, TweenInfo.new(0.5), {TextTransparency = 1})
+    local fadeOutScan = TweenService:Create(scanLineEffect, TweenInfo.new(0.5), {BackgroundTransparency = 1})
+    local fadeOutVignette = TweenService:Create(vignette, TweenInfo.new(0.5), {ImageTransparency = 1})
+    
+    fadeOut:Play()
+    fadeOutGrid:Play()
+    fadeOutParticles:Play()
+    fadeOutHex:Play()
+    fadeOutCenter:Play()
+    fadeOutLogo:Play()
+    fadeOutTitle:Play()
+    fadeOutTitleGlow:Play()
+    fadeOutSub:Play()
+    fadeOutBarBg:Play()
+    fadeOutBarFill:Play()
+    fadeOutPercent:Play()
+    fadeOutScan:Play()
+    fadeOutVignette:Play()
+    
+    for _, decoPair in ipairs(cornerDecos) do
+        TweenService:Create(decoPair[1], TweenInfo.new(0.5), {BackgroundTransparency = 1}):Play()
+        TweenService:Create(decoPair[2], TweenInfo.new(0.5), {BackgroundTransparency = 1}):Play()
+    end
+    
+    fadeOut.Completed:Connect(function()
+        if loadingScreen and loadingScreen.Parent then
+            loadingScreen:Destroy()
+        end
+    end)
+end)
